@@ -28,6 +28,7 @@ lerna-debug.log*
 .DS_Store
 
 dev.db
+contemplations.db
 test.db
 .vercel
 dist
