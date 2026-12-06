@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `profile_summary` text DEFAULT '' NOT NULL;
