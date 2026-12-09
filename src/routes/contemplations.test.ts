@@ -1,11 +1,13 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
+import { Script } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import app from "@/app";
 import env from "@/env";
 import { generateProfileSummary, generateSocraticReply } from "@/lib/agents";
 import { getReadingRecommendations, recommendReadings } from "@/lib/agents/tools";
+import reflectionScript from "@/routes/pages/components/reflection-script";
 
 vi.mock("@/lib/agents", () => ({
   generateProfileSummary: vi.fn(async () => "A curious thinker exploring ethics to reason more clearly, with a gentle pace for future conversations."),
@@ -50,6 +52,14 @@ describe("contemplations API", () => {
     const reflectionHtml = await reflectionResponse.text();
     expect(reflectionHtml).toContain('id="interest-starters"');
     expect(reflectionHtml).toContain("The trolley problem");
+    expect(reflectionHtml).not.toContain("Get started");
+    expect(() => new Script(reflectionScript)).not.toThrow();
+
+    const staleSessionResponse = await app.request("/reflect", {
+      headers: { cookie: "contemplations.userId=999999" },
+    });
+    expect(staleSessionResponse.status).toBe(302);
+    expect(staleSessionResponse.headers.get("location")).toBe("/onboarding");
   });
 
   it("supports onboarding and conversation lifecycle", async () => {
@@ -63,6 +73,17 @@ describe("contemplations API", () => {
     const profile = await onboardingResponse.json();
     const userId = profile.user.id as number;
     expect(profile.user.profileSummary).toContain("curious thinker");
+
+    const existingSessionResponse = await app.request("/onboarding", {
+      headers: { cookie: `contemplations.userId=${userId}` },
+    });
+    expect(existingSessionResponse.status).toBe(302);
+    expect(existingSessionResponse.headers.get("location")).toBe("/reflect");
+
+    const homeResponse = await app.request("/", {
+      headers: { cookie: `contemplations.userId=${userId}` },
+    });
+    expect(await homeResponse.text()).toContain("Continue reflecting");
 
     const profileResponse = await request(`/v1/users/${userId}`, "GET");
     expect(profileResponse.status).toBe(200);

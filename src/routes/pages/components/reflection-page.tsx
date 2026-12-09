@@ -6,7 +6,7 @@ export default function ReflectionPage() {
   return (
     <Document title="Reflect">
       <>
-        <Navbar />
+        <Navbar showCta={false} />
         <main class="reflect-shell">
           <div class="reflect-layout">
             <div class="reflect-main">

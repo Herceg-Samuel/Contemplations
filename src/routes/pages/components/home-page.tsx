@@ -1,11 +1,15 @@
 import Document from "./document";
 import Navbar from "./navbar";
 
-export default function HomePage() {
+interface HomePageProps {
+  hasSession?: boolean;
+}
+
+export default function HomePage({ hasSession = false }: HomePageProps = {}) {
   return (
     <Document title="A space to think">
       <>
-        <Navbar />
+        <Navbar hasSession={hasSession} />
         <main class="shell">
           <section class="hero">
             <div>
@@ -15,7 +19,9 @@ export default function HomePage() {
                 Explore the ideas that matter to you through calm, curious conversation.
                 No lectures. No right answers. Just a better question, and room to think.
               </p>
-              <a class="button" href="/onboarding">Begin with what matters <span aria-hidden="true">→</span></a>
+              <a class="button" href={hasSession ? "/reflect" : "/onboarding"}>
+                {hasSession ? "Continue reflecting" : "Begin with what matters"} <span aria-hidden="true">→</span>
+              </a>
             </div>
             <aside class="prompt-wrap" aria-label="A question to consider">
               <div class="prompt-card">
