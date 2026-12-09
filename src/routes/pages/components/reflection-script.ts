@@ -28,9 +28,106 @@ const reflectionScript = `
       throw new Error("The server returned an unreadable response. Please try again.");
     }
     if (!response.ok) {
-      throw new Error(result.message || result.error?.issues?.[0]?.message || "The request could not be completed.");
+      const error = new Error(result.message || result.error?.issues?.[0]?.message || "The request could not be completed.");
+      error.status = response.status;
+      throw error;
     }
     return result;
+  }
+
+  function setSessionCookie() {
+    document.cookie = "contemplations.userId=" + String(userId) + "; Path=/; SameSite=Lax";
+  }
+
+  function renderInline(container, text) {
+    const pattern = /(\\[[^\\]]+\\]\\(https?:\\/\\/[^)\\s]+\\)|\\*\\*[^*]+\\*\\*|__[^_]+__|\\*[^*]+\\*|_[^_]+_)/g;
+    let lastIndex = 0;
+    for (const match of text.matchAll(pattern)) {
+      if (match.index > lastIndex) {
+        container.append(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const token = match[0];
+      let node;
+      if (token.startsWith("**") || token.startsWith("__")) {
+        node = document.createElement("strong");
+        node.textContent = token.slice(2, -2);
+      } else if (token.startsWith("*") || token.startsWith("_")) {
+        node = document.createElement("em");
+        node.textContent = token.slice(1, -1);
+      } else {
+        const linkMatch = token.match(/^\\[([^\\]]+)\\]\\(([^)]+)\\)$/);
+        node = document.createElement("a");
+        node.textContent = linkMatch[1];
+        node.href = linkMatch[2];
+        node.target = "_blank";
+        node.rel = "noopener noreferrer";
+      }
+      container.append(node);
+      lastIndex = match.index + token.length;
+    }
+    if (lastIndex < text.length) {
+      container.append(document.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  function renderMarkdown(container, markdown) {
+    const lines = markdown.replace(/\\r\\n/g, "\\n").split("\\n");
+    let index = 0;
+    while (index < lines.length) {
+      const line = lines[index].trim();
+      if (!line) {
+        index++;
+        continue;
+      }
+      const heading = line.match(/^#{1,6}\\s+(.+)$/);
+      if (heading) {
+        const level = line.match(/^#+/)[0].length;
+        const element = document.createElement("h" + String(level));
+        renderInline(element, heading[1]);
+        container.append(element);
+        index++;
+        continue;
+      }
+      const unordered = line.match(/^[-*]\\s+(.+)$/);
+      if (unordered) {
+        const list = document.createElement("ul");
+        while (index < lines.length) {
+          const item = lines[index].trim().match(/^[-*]\\s+(.+)$/);
+          if (!item) break;
+          const li = document.createElement("li");
+          renderInline(li, item[1]);
+          list.append(li);
+          index++;
+        }
+        container.append(list);
+        continue;
+      }
+      const ordered = line.match(/^(\\d+)\\.\\s+(.+)$/);
+      if (ordered) {
+        const list = document.createElement("ol");
+        while (index < lines.length) {
+          const item = lines[index].trim().match(/^\\d+\\.\\s+(.+)$/);
+          if (!item) break;
+          const li = document.createElement("li");
+          renderInline(li, item[1]);
+          list.append(li);
+          index++;
+        }
+        container.append(list);
+        continue;
+      }
+      const paragraph = document.createElement("p");
+      let paragraphText = line;
+      while (index + 1 < lines.length) {
+        const next = lines[index + 1].trim();
+        if (!next || /^#{1,6}\\s/.test(next) || /^[-*]\\s/.test(next) || /^\\d+\\.\\s/.test(next)) break;
+        paragraphText += "\\n" + next;
+        index++;
+      }
+      renderInline(paragraph, paragraphText);
+      container.append(paragraph);
+      index++;
+    }
   }
 
   function addStarter(container, title, description, topic, openingMessage) {
@@ -54,8 +151,13 @@ const reflectionScript = `
       article.dataset.role = message.role;
       const author = document.createElement("strong");
       author.textContent = message.role === "assistant" ? "Guide" : "You";
-      const content = document.createElement("p");
-      content.textContent = message.content;
+      const content = document.createElement("div");
+      content.className = "chat-message-content";
+      if (message.role === "assistant") {
+        renderMarkdown(content, message.content);
+      } else {
+        content.textContent = message.content;
+      }
       article.append(author, content);
       messagesElement.append(article);
     }
@@ -201,10 +303,8 @@ const reflectionScript = `
     }
 
     try {
-      const [profile] = await Promise.all([
-        request("/v1/users/" + userId),
-        loadChatList(),
-      ]);
+      const profile = await request("/v1/users/" + userId);
+      setSessionCookie();
       for (const interest of profile.preferences.interests) {
         addStarter(
           starters,
@@ -214,11 +314,19 @@ const reflectionScript = `
           "I'd like to explore " + interest + ". What is one question worth beginning with?",
         );
       }
+      await loadChatList();
       if (initialChatId > 0) {
         const chat = await request("/v1/users/" + userId + "/chats/" + initialChatId);
         showConversation(chat);
       }
     } catch (error) {
+      if (error instanceof Error && error.status === 404) {
+        localStorage.removeItem("contemplations.userId");
+        localStorage.removeItem("contemplations.profileSummary");
+        document.cookie = "contemplations.userId=; Path=/; Max-Age=0";
+        location.replace("/onboarding");
+        return;
+      }
       showError(status, error);
       status.hidden = false;
     }
